@@ -1,4 +1,5 @@
 import type { Session } from "~/types/student";
+export const CANCEL_NOTICE_MINUTES = 30;
 
 export type SessionState = "UPCOMING" | "COMPLETED" | "CANCELLED";
 
@@ -12,11 +13,17 @@ export function sessionState(s: Session): SessionState {
 // si faltan 30 o mas minutos, se puede
 export function canCancel(s: Session): boolean {
   if (sessionState(s) !== "UPCOMING") return false;
-  const minutesLeft = (new Date(s.starts_at).getTime() - Date.now()) / 60000;
-  return minutesLeft >= 30;
+  return (new Date(s.starts_at).getTime() - Date.now()) / 60000 >= CANCEL_NOTICE_MINUTES;
 }
 
 //solo permite calificar sesiones completas
 export function canRate(s: Session): boolean {
   return sessionState(s) === "COMPLETED" && s.rating === null;
 }
+
+export function hasProposal(s: Session): boolean {
+  return sessionState(s) === "UPCOMING" && s.proposal_id !== null && s.proposal_starts_at !== null;
+}
+
+// La materia puede ser nula si alguien la borró después de reservar
+export const subjectLabel = (s: Session) => s.subject_name ?? "Asesoría";

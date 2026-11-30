@@ -31,3 +31,9 @@ export function dateParts(iso: string) {
     time: formatTime(iso),
   };
 }
+
+export function formatDay(iso: string) {
+  return new Date(iso).toLocaleDateString("es-MX", {
+    weekday: "long", day: "numeric", month: "long", timeZone: TZ,
+  });
+}

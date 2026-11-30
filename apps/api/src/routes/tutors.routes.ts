@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { pool } from '../db/pool';
 import { authenticate, requireRole } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { tutorRatingSchema } from '../schemas/advisor.schemas';
 import { HttpError } from '../utils/httpError';
 import { toId } from '../utils/parse';
 import { syncSlots } from '../utils/slots';
@@ -25,6 +24,14 @@ const TUTOR_SELECT = `
       WHERE a.tutor_id = u.id AND a.is_active AND a.starts_at > now()
         AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.availability_id = a.id AND b.status = 'CONFIRMED')
     ) AS open_slots,
+    COALESCE((
+      SELECT json_agg(x ORDER BY x.starts_at) FROM (
+        SELECT a.id, a.starts_at, a.ends_at FROM availability a
+        WHERE a.tutor_id = u.id AND a.is_active AND a.starts_at > now()
+          AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.availability_id = a.id AND b.status = 'CONFIRMED')
+        ORDER BY a.starts_at LIMIT 3
+      ) x
+    ), '[]'::json) AS next_slots,
     p.rating_avg::float AS avg_rating,
     p.rating_count
   FROM users u
@@ -61,34 +68,7 @@ tutorsRouter.get('/:id', async (req, res) => {
   res.json({ data: rows[0] });
 });
 
-// PUT /api/tutors/:id/rating (solo alumnos que ya tuvieron una sesión terminada con ese tutor)
-tutorsRouter.put('/:id/rating', requireRole('STUDENT'), validate(tutorRatingSchema), async (req, res) => {
-  const tutorId = toId(req.params.id);
-  const studentId = req.user!.id;
-  const { rating } = req.body as { rating: number };
 
-  const visible = await pool.query(`${TUTOR_SELECT} AND u.id = $1`, [tutorId]);
-  if (visible.rows.length === 0) throw new HttpError(404, 'Tutor no encontrado');
-
-  const had = await pool.query(
-    `SELECT 1 FROM bookings b JOIN availability a ON a.id = b.availability_id
-     WHERE b.student_id = $1 AND a.tutor_id = $2 AND b.status = 'CONFIRMED' AND a.ends_at < now()
-     LIMIT 1`,
-    [studentId, tutorId],
-  );
-  if (had.rows.length === 0) throw new HttpError(403, 'Solo puedes calificar a un tutor con el que ya tuviste una asesoría');
-
-  await pool.query(
-    `INSERT INTO tutor_ratings (student_id, tutor_id, rating) VALUES ($1, $2, $3)
-     ON CONFLICT (student_id, tutor_id) DO UPDATE SET rating = EXCLUDED.rating, updated_at = now()`,
-    [studentId, tutorId, rating],
-  );
-  const { rows } = await pool.query(
-    'SELECT rating_avg::float AS avg_rating, rating_count FROM advisor_profiles WHERE user_id = $1',
-    [tutorId],
-  );
-  res.json({ data: { my_rating: rating, ...rows[0] } });
-});
 
 // GET /api/tutors/:id/availability (horarios libres en las próximas semanas)
 tutorsRouter.get('/:id/availability', async (req, res) => {

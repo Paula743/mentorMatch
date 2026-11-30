@@ -74,9 +74,6 @@ export const reviewSchema = z.object({
     .transform((v) => (v ? v : null)),
 });
 
-export const tutorRatingSchema = z.object({
-  rating: intField('La calificación').min(1, 'La calificación mínima es 1').max(5, 'La calificación máxima es 5'),
-});
 
 // El motivo es opcional, así que también se acepta una petición sin cuerpo
 export const cancelSchema = z.preprocess(
