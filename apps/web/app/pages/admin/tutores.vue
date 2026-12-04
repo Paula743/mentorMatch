@@ -3,5 +3,5 @@ definePageMeta({ layout: "admin", middleware: "role", roles: ["ADMIN"] });
 </script>
 
 <template>
-  <UsersCrud role="ADVISOR" title="Profesores" singular="profesor" />
+  <UsersCrud role="ADVISOR" title="Tutores" singular="tutor" />
 </template>

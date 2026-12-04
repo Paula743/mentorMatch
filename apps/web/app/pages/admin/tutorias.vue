@@ -109,7 +109,7 @@ async function remove(b: Booking) {
       <thead class="bg-gray-100 text-sm text-gray-600">
         <tr>
           <th class="p-3">Alumno</th>
-          <th class="p-3">Profesor</th>
+          <th class="p-3">Tutor</th>
           <th class="p-3">Inicio</th>
           <th class="p-3">Fin</th>
           <th class="p-3">Estado</th>
@@ -148,7 +148,7 @@ async function remove(b: Booking) {
           <option v-for="s in students" :key="s.id" :value="String(s.id)">{{ s.full_name }}</option>
         </select>
         <select v-model="form.professorId" class="w-full rounded border p-2" required>
-          <option value="" disabled>Profesor...</option>
+          <option value="" disabled>Tutor...</option>
           <option v-for="p in professors" :key="p.id" :value="String(p.id)">{{ p.full_name }}</option>
         </select>
         <label class="block text-sm text-gray-600">
