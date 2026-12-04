@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@nuxt/fonts": "^1.2.2",
+    "@nuxt/icon": "^2.6.4"
+  }
+}

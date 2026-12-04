@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { createBookingSchema, reviewSchema } from '../schemas/advisor.schemas';
 import { HttpError } from '../utils/httpError';
 import { isUniqueViolation, toId } from '../utils/parse';
+import { CANCEL_NOTICE_MINUTES } from '../config/schedule';
 
 /** Sesiones desde el lado del alumno: reservar, cancelar, calificar y responder propuestas. */
 export const bookingsRouter = Router();
@@ -68,7 +69,6 @@ bookingsRouter.get('/mine', async (req, res) => {
             t.id AS tutor_id, t.full_name AS tutor_name,
             sub.name AS subject_name,
             r.rating, r.comment,
-            (SELECT tr.rating FROM tutor_ratings tr WHERE tr.student_id = b.student_id AND tr.tutor_id = t.id) AS my_tutor_rating,
             p.id AS proposal_id, pa.starts_at AS proposal_starts_at, pa.ends_at AS proposal_ends_at,
             p.message AS proposal_message
      FROM bookings b
@@ -96,11 +96,16 @@ bookingsRouter.patch('/:id/cancel', async (req, res) => {
       `UPDATE bookings b SET status = 'CANCELLED', cancelled_at = now(), cancelled_by = 'STUDENT'
        FROM availability a
        WHERE b.id = $1 AND b.student_id = $2 AND b.status = 'CONFIRMED'
-         AND a.id = b.availability_id AND a.starts_at > now()
+         AND a.id = b.availability_id
+         AND a.starts_at > now() + make_interval(mins => $3::int)
        RETURNING b.id, b.status`,
-      [id, req.user!.id],
+      [id, req.user!.id, CANCEL_NOTICE_MINUTES],
     );
-    if (rows.length === 0) throw new HttpError(404, 'Sesión no encontrada o ya no se puede cancelar');
+    if (rows.length === 0) 
+      throw new HttpError(
+        404, 
+        `Sesión no encontrada o ya no se puede cancelar (se requieren más de ${CANCEL_NOTICE_MINUTES} minutos de anticipación)`
+      );
     await client.query(
       `UPDATE reschedule_proposals SET status = 'CANCELLED', responded_at = now()
        WHERE booking_id = $1 AND status = 'PENDING'`,

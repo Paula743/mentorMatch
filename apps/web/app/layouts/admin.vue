@@ -2,7 +2,7 @@
 const links = [
   { to: "/admin", label: "Resumen" },
   { to: "/admin/alumnos", label: "Alumnos" },
-  { to: "/admin/profesores", label: "Profesores" },
+  { to: "/admin/tutores", label: "Tutores" },
   { to: "/admin/solicitudes", label: "Solicitudes de tutores" },
   { to: "/admin/tutorias", label: "Asesorías" },
 ];

@@ -19,12 +19,12 @@ const { data: next } = await useAsyncData("tutor-next", async () =>
 );
 
 const cards = computed(() => [
-  { label: "Asesorías próximas", value: summary.value?.upcoming, to: "/profesor/agendadas" },
-  { label: "Asesorías impartidas", value: summary.value?.taught, to: "/profesor/pasadas" },
+  { label: "Asesorías próximas", value: summary.value?.upcoming, to: "/tutor/agendadas" },
+  { label: "Asesorías impartidas", value: summary.value?.taught, to: "/tutor/pasadas" },
   {
     label: summary.value?.rating_count ? `Tu calificación (${summary.value.rating_count})` : "Tu calificación",
     value: summary.value?.avg_rating != null ? `${summary.value.avg_rating.toFixed(1)} ★` : "—",
-    to: "/profesor/pasadas",
+    to: "/tutor/pasadas",
   },
   { label: "Propuestas pendientes", value: summary.value?.pending_proposals, to: "/profesor/agendadas" },
 ]);
@@ -38,7 +38,7 @@ const cards = computed(() => [
 
     <NuxtLink
       v-if="summary && !summary.profile_complete"
-      to="/profesor/perfil"
+      to="/tutor/perfil"
       class="mb-6 flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900 shadow-sm hover:bg-amber-100"
     >
       <span class="mt-0.5 text-xl" aria-hidden="true">⚠️</span>
@@ -63,7 +63,7 @@ const cards = computed(() => [
     <section class="mt-8">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-lg font-semibold">Próximas asesorías</h2>
-        <NuxtLink to="/profesor/agendadas" class="text-sm text-blue-700 hover:underline">Ver todas</NuxtLink>
+        <NuxtLink to="/tutor/agendadas" class="text-sm text-blue-700 hover:underline">Ver todas</NuxtLink>
       </div>
       <ul v-if="next?.length" class="divide-y rounded-lg bg-white shadow">
         <li v-for="b in next" :key="b.id" class="flex items-center justify-between gap-4 p-4">
