@@ -62,6 +62,7 @@ export async function syncSlots(db: Db, tutorId: number): Promise<void> {
      UPDATE availability a SET is_active = false
      WHERE a.tutor_id = $1::int
        AND a.is_active
+       AND NOT a.extra
        AND a.starts_at > now()
        AND a.starts_at >= (date_trunc('week', now() AT TIME ZONE $2::text) AT TIME ZONE $2::text)
        AND a.starts_at <  (date_trunc('week', now() AT TIME ZONE $2::text) + make_interval(days => $3::int * 7)) AT TIME ZONE $2::text

@@ -104,7 +104,7 @@ bookingsRouter.patch('/:id/cancel', async (req, res) => {
     if (rows.length === 0) 
       throw new HttpError(
         404, 
-        'Sesión no encontrada o ya no se puede cancelar (se requieren ${CANCEL_NOTICE_MINUTES} minutos de anticipación)'
+        `Sesión no encontrada o ya no se puede cancelar (se requieren más de ${CANCEL_NOTICE_MINUTES} minutos de anticipación)`
       );
     await client.query(
       `UPDATE reschedule_proposals SET status = 'CANCELLED', responded_at = now()

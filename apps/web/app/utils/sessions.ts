@@ -10,10 +10,10 @@ export function sessionState(s: Session): SessionState {
 }
 
 //convierte la diferencia entre el inicio y el ahora en minutos
-// si faltan 30 o mas minutos, se puede
+// solo se puede si faltan MÁS de 30 minutos (igual que el API)
 export function canCancel(s: Session): boolean {
   if (sessionState(s) !== "UPCOMING") return false;
-  return (new Date(s.starts_at).getTime() - Date.now()) / 60000 >= CANCEL_NOTICE_MINUTES;
+  return (new Date(s.starts_at).getTime() - Date.now()) / 60000 > CANCEL_NOTICE_MINUTES;
 }
 
 //solo permite calificar sesiones completas
@@ -26,4 +26,4 @@ export function hasProposal(s: Session): boolean {
 }
 
 // La materia puede ser nula si alguien la borró después de reservar
-export const subjectLabel = (s: Session) => s.subject_name ?? "Asesoría";
+export const subjectLabel = (s: Session) => s.subject_name ?? "Asesoría";

@@ -49,6 +49,18 @@ export const availabilitySchema = z.object({
     .max(7 * (LAST_HOUR - FIRST_HOUR + 1)),
 });
 
+// Horas libres de UNA semana concreta (la próxima), con fecha exacta
+export const weekSlotsSchema = z.object({
+  slots: z
+    .array(
+      z.object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida'),
+        hour: z.number().int().min(FIRST_HOUR).max(LAST_HOUR),
+      }),
+    )
+    .max(7 * (LAST_HOUR - FIRST_HOUR + 1)),
+});
+
 export const proposalSchema = z.object({
   availability_id: intField('El horario').positive('Elige un horario'),
   message: z
@@ -90,4 +102,4 @@ export const cancelSchema = z.preprocess(
 
 export const userStatusSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED', 'PENDING'], { error: 'Estado inválido' }),
-});
+});
