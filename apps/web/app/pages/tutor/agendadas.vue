@@ -20,12 +20,23 @@ const error = ref("");
 const saving = ref(false);
 const notice = ref("");
 
+// Reloj para habilitar/deshabilitar "Cancelar asesoría" sin recargar la página
+const now = ref(Date.now());
+let timer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => { timer = setInterval(() => { now.value = Date.now(); }, 15_000); });
+onUnmounted(() => clearInterval(timer));
+
+// Solo se puede cancelar si faltan MÁS de CANCEL_NOTICE_MINUTES (30) minutos
+const canCancelBooking = (b: Booking) =>
+  new Date(b.starts_at).getTime() - now.value > CANCEL_NOTICE_MINUTES * 60_000;
+
 const cancelTarget = ref<Booking | null>(null);
 const cancelReason = ref("");
 const cancelError = ref("");
 const cancelling = ref(false);
 
 function openCancel(b: Booking) {
+  if (!canCancelBooking(b)) return;
   cancelTarget.value = b;
   cancelReason.value = "";
   cancelError.value = "";
@@ -41,7 +52,7 @@ async function confirmCancel() {
       body: { reason: cancelReason.value.trim() || undefined },
     });
     cancelTarget.value = null;
-    notice.value = "Asesoría cancelada. Esa hora quedó bloqueada y el alumno verá el motivo.";
+    notice.value = "Asesoría cancelada. El alumno verá el motivo y ese bloque ya no aparece como libre.";
     await refresh();
   } catch (e: any) {
     cancelError.value = apiError(e);
@@ -106,7 +117,8 @@ const proposalLabel: Record<string, string> = {
   <div>
     <h1 class="mb-1 text-2xl font-bold">Asesorías agendadas</h1>
     <p class="mb-6 text-sm text-gray-600">
-      Puedes cancelar una asesoría, o enviar una propuesta de nuevo horario: en ese caso el alumno decide si la acepta.
+      Puedes cancelar una asesoría hasta {{ CANCEL_NOTICE_MINUTES }} minutos antes de que comience, o enviar una propuesta
+      de nuevo horario: en ese caso el alumno decide si la acepta.
     </p>
 
     <p v-if="notice" class="mb-4 rounded bg-green-50 p-3 text-sm text-green-800">{{ notice }}</p>
@@ -126,7 +138,10 @@ const proposalLabel: Record<string, string> = {
           </div>
           <div class="flex flex-wrap gap-2">
             <button
-              class="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50" @click="openCancel(b)"
+              class="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-400 disabled:hover:bg-transparent"
+              :disabled="!canCancelBooking(b)"
+              :title="canCancelBooking(b) ? '' : `Ya no se puede cancelar: faltan ${CANCEL_NOTICE_MINUTES} minutos o menos`"
+              @click="openCancel(b)"
             >Cancelar asesoría</button>
             <button
               v-if="b.proposal?.status === 'PENDING'"
@@ -138,6 +153,9 @@ const proposalLabel: Record<string, string> = {
             >Proponer otro horario</button>
           </div>
         </div>
+        <p v-if="!canCancelBooking(b)" class="mt-2 text-xs text-gray-500">
+          Faltan {{ CANCEL_NOTICE_MINUTES }} minutos o menos: ya no se puede cancelar.
+        </p>
 
         <div
           v-if="b.proposal && proposalLabel[b.proposal.status]"
@@ -162,7 +180,7 @@ const proposalLabel: Record<string, string> = {
         <p class="text-sm text-gray-600">
           Vas a cancelar la asesoría con <b>{{ cancelTarget.student.full_name }}</b>
           ({{ cancelTarget.subject ?? "Sin materia" }}) del <span class="capitalize">{{ fmtShort(cancelTarget.starts_at) }}</span>.
-          Esa hora quedará bloqueada y no se podrá reservar de nuevo.
+          El alumno quedará liberado y ese bloque dejará de aparecer como libre (solo ese día; tu horario semanal no cambia).
         </p>
         <textarea v-model="cancelReason" rows="3" maxlength="300" placeholder="Motivo para el alumno (opcional)" class="w-full rounded border p-2" />
         <p v-if="cancelError" class="text-sm text-red-600">{{ cancelError }}</p>

@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
-import { APP_TIMEZONE, FIRST_HOUR, LAST_HOUR } from '../config/schedule';
+import { APP_TIMEZONE, CANCEL_NOTICE_MINUTES, FIRST_HOUR, LAST_HOUR } from '../config/schedule';
 import { authenticate, requireRole } from '../middleware/auth';
 import { requireApprovedAdvisor } from '../middleware/advisor';
 import { validate } from '../middleware/validate';
-import { availabilitySchema, cancelSchema, profileSchema, proposalSchema } from '../schemas/advisor.schemas';
+import { availabilitySchema, cancelSchema, profileSchema, proposalSchema, weekSlotsSchema } from '../schemas/advisor.schemas';
 import { HttpError } from '../utils/httpError';
 import { isUniqueViolation, toId } from '../utils/parse';
 import { localNow, syncSlots } from '../utils/slots';
@@ -130,8 +130,14 @@ tutorMeRouter.get('/summary', async (req, res) => {
 
 /* ------------------------- DISPONIBILIDAD --------------------------- */
 
-async function availabilityPayload(db: Db, tutorId: number) {
+// weekOffset: 0 = esta semana, 1 = la próxima
+async function availabilityPayload(db: Db, tutorId: number, weekOffset = 0) {
   const now = await localNow(db);
+  const { rows: ws } = await db.query<{ week_start: string }>(
+    "SELECT to_char($1::date + $2::int * 7, 'YYYY-MM-DD') AS week_start",
+    [now.week_start, weekOffset],
+  );
+  const weekStart = ws[0].week_start;
   const template = await db.query(
     'SELECT weekday, hour FROM weekly_hours WHERE tutor_id = $1 ORDER BY weekday, hour',
     [tutorId],
@@ -145,7 +151,7 @@ async function availabilityPayload(db: Db, tutorId: number) {
        AND a.starts_at >= ($3::date::timestamp AT TIME ZONE $2::text)
        AND a.starts_at <  (($3::date + 7)::timestamp AT TIME ZONE $2::text)
      ORDER BY a.starts_at`,
-    [tutorId, APP_TIMEZONE, now.week_start],
+    [tutorId, APP_TIMEZONE, weekStart],
   );
   // Horas de esta semana que el tutor canceló y quedaron bloqueadas
   const blocked = await db.query(
@@ -156,17 +162,30 @@ async function availabilityPayload(db: Db, tutorId: number) {
        AND a.starts_at >= ($3::date::timestamp AT TIME ZONE $2::text)
        AND a.starts_at <  (($3::date + 7)::timestamp AT TIME ZONE $2::text)
      ORDER BY a.starts_at`,
-    [tutorId, APP_TIMEZONE, now.week_start],
+    [tutorId, APP_TIMEZONE, weekStart],
+  );
+  // Horas realmente libres esa semana (lo que ven los alumnos)
+  const open = await db.query(
+    `SELECT to_char(a.starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
+            EXTRACT(HOUR FROM a.starts_at AT TIME ZONE $2::text)::int AS hour
+     FROM availability a
+     WHERE a.tutor_id = $1 AND a.is_active AND NOT a.blocked
+       AND a.starts_at >= ($3::date::timestamp AT TIME ZONE $2::text)
+       AND a.starts_at <  (($3::date + 7)::timestamp AT TIME ZONE $2::text)
+     ORDER BY a.starts_at`,
+    [tutorId, APP_TIMEZONE, weekStart],
   );
   return {
     timezone: APP_TIMEZONE,
-    week_start: now.week_start,
+    week_start: weekStart,
+    week_offset: weekOffset,
     now: { date: now.today, hour: now.hour },
     first_hour: FIRST_HOUR,
     last_hour: LAST_HOUR,
     template: template.rows,
     booked: booked.rows,
     blocked: blocked.rows,
+    open: open.rows,
   };
 }
 
@@ -174,7 +193,8 @@ async function availabilityPayload(db: Db, tutorId: number) {
 tutorMeRouter.get('/availability', async (req, res) => {
   const tutorId = req.user!.id;
   await syncSlots(pool, tutorId); // mantiene los horarios de las próximas semanas
-  res.json({ data: await availabilityPayload(pool, tutorId) });
+  const offset = req.query.week === 'next' ? 1 : 0;
+  res.json({ data: await availabilityPayload(pool, tutorId, offset) });
 });
 
 // PUT /api/tutors/me/availability
@@ -200,6 +220,101 @@ tutorMeRouter.put('/availability', validate(availabilitySchema), async (req, res
     await syncSlots(client, tutorId);
     await client.query('COMMIT');
     res.json({ data: await availabilityPayload(pool, tutorId) });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
+// PUT /api/tutors/me/availability/next-week
+// Edita SOLO las horas libres de la próxima semana (no cambia el horario semanal fijo).
+// Las horas con asesoría agendada no se pueden quitar.
+tutorMeRouter.put('/availability/next-week', validate(weekSlotsSchema), async (req, res) => {
+  const tutorId = req.user!.id;
+  const { slots } = req.body as { slots: { date: string; hour: number }[] };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const now = await localNow(client);
+
+    // Fechas válidas: de lunes a domingo de la próxima semana
+    const [y, m, d] = now.week_start.split('-').map(Number);
+    const allowed = new Set(
+      Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(y, m - 1, d + 7 + i)).toISOString().slice(0, 10)),
+    );
+    if (slots.some((s) => !allowed.has(s.date))) {
+      throw new HttpError(400, 'Solo puedes editar los horarios de la próxima semana');
+    }
+    const unique = new Map<string, { date: string; hour: number }>();
+    for (const s of slots) unique.set(`${s.date}-${s.hour}`, s);
+    const list = [...unique.values()];
+    const dates = list.map((s) => s.date);
+    const hours = list.map((s) => s.hour);
+
+    // Abre (o reabre) las horas elegidas; "extra" = no está en su horario semanal fijo
+    await client.query(
+      `INSERT INTO availability (tutor_id, starts_at, ends_at, is_active, blocked, extra)
+       SELECT $1::int, s.ts, s.ts + interval '1 hour', true, false,
+              NOT EXISTS (SELECT 1 FROM weekly_hours w
+                          WHERE w.tutor_id = $1::int AND w.weekday = EXTRACT(ISODOW FROM t.d)::int AND w.hour = t.h)
+       FROM unnest($2::date[], $3::int[]) AS t(d, h),
+            LATERAL (SELECT (t.d + make_interval(hours => t.h)) AT TIME ZONE $4::text AS ts) s
+       ON CONFLICT (tutor_id, starts_at) DO UPDATE
+         SET is_active = true, blocked = false, extra = EXCLUDED.extra`,
+      [tutorId, dates, hours, APP_TIMEZONE],
+    );
+
+    // Cierra las demás horas de esa semana que no tengan sesión confirmada.
+    // Si estaban en su horario fijo se marcan "blocked" para que la sincronización no las reabra.
+    await client.query(
+      `UPDATE availability a
+       SET is_active = false, extra = false,
+           blocked = EXISTS (SELECT 1 FROM weekly_hours w
+                             WHERE w.tutor_id = a.tutor_id
+                               AND w.weekday = EXTRACT(ISODOW FROM a.starts_at AT TIME ZONE $4::text)::int
+                               AND w.hour = EXTRACT(HOUR FROM a.starts_at AT TIME ZONE $4::text)::int)
+       WHERE a.tutor_id = $1::int
+         AND a.starts_at >= (($5::date + 7)::timestamp AT TIME ZONE $4::text)
+         AND a.starts_at <  (($5::date + 14)::timestamp AT TIME ZONE $4::text)
+         AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.availability_id = a.id AND b.status = 'CONFIRMED')
+         AND NOT EXISTS (SELECT 1 FROM unnest($2::date[], $3::int[]) AS t(d, h)
+                         WHERE (t.d + make_interval(hours => t.h)) = (a.starts_at AT TIME ZONE $4::text))`,
+      [tutorId, dates, hours, APP_TIMEZONE, now.week_start],
+    );
+
+    await syncSlots(client, tutorId);
+    await client.query('COMMIT');
+    res.json({ data: await availabilityPayload(pool, tutorId, 1) });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
+// DELETE /api/tutors/me/availability/next-week
+// Restablece la próxima semana a su horario semanal fijo.
+tutorMeRouter.delete('/availability/next-week', async (req, res) => {
+  const tutorId = req.user!.id;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const now = await localNow(client);
+    await client.query(
+      `UPDATE availability a SET blocked = false, extra = false
+       WHERE a.tutor_id = $1::int
+         AND a.starts_at >= (($3::date + 7)::timestamp AT TIME ZONE $2::text)
+         AND a.starts_at <  (($3::date + 14)::timestamp AT TIME ZONE $2::text)
+         AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.availability_id = a.id AND b.status = 'CONFIRMED')`,
+      [tutorId, APP_TIMEZONE, now.week_start],
+    );
+    await syncSlots(client, tutorId);
+    await client.query('COMMIT');
+    res.json({ data: await availabilityPayload(pool, tutorId, 1) });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -327,7 +442,9 @@ tutorMeRouter.post('/bookings/:id/proposals', validate(proposalSchema), async (r
 });
 
 // POST /api/tutors/me/bookings/:id/cancel
-// El tutor cancela sin proponer otro horario. Esa hora queda bloqueada para que nadie más la reserve.
+// El tutor cancela sin proponer otro horario, solo si faltan MÁS de CANCEL_NOTICE_MINUTES minutos.
+// La sesión se libera; a ese bloque (solo de ese día) se le quita la marca de libre, así que
+// no se ofrece a otros alumnos. Su horario semanal no cambia.
 tutorMeRouter.post('/bookings/:id/cancel', validate(cancelSchema), async (req, res) => {
   const tutorId = req.user!.id;
   const bookingId = toId(req.params.id);
@@ -336,20 +453,30 @@ tutorMeRouter.post('/bookings/:id/cancel', validate(cancelSchema), async (req, r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { rows } = await client.query<{ availability_id: number }>(
-      `UPDATE bookings b
-       SET status = 'CANCELLED', cancelled_at = now(), cancelled_by = 'TUTOR', cancel_reason = $3
-       FROM availability a
-       WHERE b.id = $1 AND a.id = b.availability_id AND a.tutor_id = $2
-         AND b.status = 'CONFIRMED' AND a.starts_at > now()
-       RETURNING b.availability_id`,
-      [bookingId, tutorId, reason],
+    // Se bloquea la fila para que dos cancelaciones simultáneas no se pisen
+    const found = await client.query<{ availability_id: number; too_late: boolean }>(
+      `SELECT b.availability_id,
+              (a.starts_at <= now() + make_interval(mins => $3::int)) AS too_late
+       FROM bookings b JOIN availability a ON a.id = b.availability_id
+       WHERE b.id = $1 AND a.tutor_id = $2 AND b.status = 'CONFIRMED'
+       FOR UPDATE OF b`,
+      [bookingId, tutorId, CANCEL_NOTICE_MINUTES],
     );
-    if (rows.length === 0) throw new HttpError(404, 'Sesión no encontrada o ya no se puede cancelar');
+    if (found.rows.length === 0) throw new HttpError(404, 'Sesión no encontrada o ya cancelada');
+    if (found.rows[0].too_late) {
+      throw new HttpError(409, `Solo puedes cancelar una asesoría con más de ${CANCEL_NOTICE_MINUTES} minutos de anticipación`);
+    }
 
     await client.query(
+      `UPDATE bookings
+       SET status = 'CANCELLED', cancelled_at = now(), cancelled_by = 'TUTOR', cancel_reason = $2
+       WHERE id = $1`,
+      [bookingId, reason],
+    );
+    // La sesión queda libre, pero ese bloque ya no se ofrece (la plantilla semanal no lo reabre)
+    await client.query(
       'UPDATE availability SET is_active = false, blocked = true WHERE id = $1',
-      [rows[0].availability_id],
+      [found.rows[0].availability_id],
     );
     await client.query(
       `UPDATE reschedule_proposals SET status = 'CANCELLED', responded_at = now()
