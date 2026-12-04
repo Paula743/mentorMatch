@@ -8,7 +8,7 @@ const { data, error } = await useAsyncData("summary", () =>
 
 const cards = computed(() => [
   { label: "Alumnos", value: data.value?.students, to: "/admin/alumnos" },
-  { label: "Profesores", value: data.value?.professors, to: "/admin/profesores" },
+  { label: "Tutores", value: data.value?.professors, to: "/admin/tutores" },
   { label: "Solicitudes de tutores", value: data.value?.pending_advisors, to: "/admin/solicitudes" },
   { label: "Tutorías agendadas", value: data.value?.bookings, to: "/admin/tutorias" },
   { label: "Próximas tutorías", value: data.value?.upcoming, to: "/admin/tutorias" },
